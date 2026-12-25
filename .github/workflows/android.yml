@@ -4,26 +4,52 @@ name: Build Neva Music APK
 on:
   workflow_dispatch:
   push:
-    branches: [android-offline]
+    branches:
+      - android-offline
 
 permissions:
   contents: read
 
 jobs:
   build:
+    name: Build Android APK
     runs-on: ubuntu-latest
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Extract project
-        run: unzip -q neva-music-android-offline.zip -d neva-android-src
+      - name: Find and extract project ZIP
+        shell: bash
+        run: |
+          ZIP_PATH=$(find . -type f -iname 'neva-music-android-offline*.zip' -print -quit)
 
-      - uses: actions/setup-node@v4
+          if [ -z "$ZIP_PATH" ]; then
+            echo "ERROR: Project ZIP was not found."
+            echo "Files in repository:"
+            find . -maxdepth 5 -type f
+            exit 1
+          fi
+
+          echo "Found ZIP: $ZIP_PATH"
+          mkdir -p neva-android-src
+          unzip -q "$ZIP_PATH" -d neva-android-src
+
+          if [ ! -f neva-android-src/package.json ]; then
+            echo "ERROR: package.json not found after extraction."
+            find neva-android-src -maxdepth 3 -type f
+            exit 1
+          fi
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: npm
+          cache-dependency-path: neva-android-src/package-lock.json
 
-      - uses: actions/setup-java@v4
+      - name: Setup Java
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 21
@@ -32,24 +58,32 @@ jobs:
         working-directory: neva-android-src
         run: npm install
 
-      - name: Build web app
+      - name: Install Android platform
+        working-directory: neva-android-src
+        run: npm install @capacitor/android@^7.4.3
+
+      - name: Build web application
         working-directory: neva-android-src
         run: npm run build
 
-      - name: Add Android
+      - name: Add Android project
         working-directory: neva-android-src
         run: npx cap add android
 
-      - name: Sync Android
+      - name: Sync Capacitor
         working-directory: neva-android-src
         run: npx cap sync android
 
       - name: Build APK
         working-directory: neva-android-src/android
-        run: chmod +x gradlew && ./gradlew assembleDebug
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: neva-music-debug-apk
+          name: NEVA-MUSIC-APK
           path: neva-android-src/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
