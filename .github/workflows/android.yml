@@ -1,10 +1,10 @@
-
-name: Build Neva Music APK
+name: Build Neva Music Android APK
 
 on:
   workflow_dispatch:
   push:
-    branches: [android-offline]
+    branches:
+      - android-offline
 
 permissions:
   contents: read
@@ -12,44 +12,115 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Extract project
-        run: unzip -q neva-music-android-offline.zip -d neva-android-src
+      - name: Find and extract project ZIP
+        shell: bash
+        run: |
+          set -e
 
-      - uses: actions/setup-node@v4
+          ZIP_FILE=$(find . -type f -iname "*.zip" \
+            ! -path "./.git/*" | head -n 1)
+
+          if [ -z "$ZIP_FILE" ]; then
+            echo "ERROR: No project ZIP file found."
+            exit 1
+          fi
+
+          echo "Found ZIP: $ZIP_FILE"
+
+          mkdir -p extracted
+          unzip -q "$ZIP_FILE" -d extracted
+
+          PACKAGE_FILE=$(find extracted -type f \
+            -name package.json | head -n 1)
+
+          if [ -z "$PACKAGE_FILE" ]; then
+            echo "ERROR: package.json was not found inside ZIP."
+            exit 1
+          fi
+
+          PROJECT_DIR=$(dirname "$PACKAGE_FILE")
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+          echo "Project directory: $PROJECT_DIR"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
         with:
           node-version: 22
 
-      - uses: actions/setup-java@v4
+      - name: Setup Java
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 21
+          java-version: 17
 
-      - name: Install dependencies
-        working-directory: neva-android-src
-        run: npm install
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
 
-      - name: Build web app
-        working-directory: neva-android-src
+      - name: Install project dependencies
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Install Capacitor
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          npm install @capacitor/core @capacitor/android
+          npm install --save-dev @capacitor/cli
+
+      - name: Build web project
+        working-directory: ${{ env.PROJECT_DIR }}
         run: npm run build
 
-      - name: Add Android
-        working-directory: neva-android-src
-        run: npx cap add android
+      - name: Check static web output
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          if [ ! -f out/index.html ]; then
+            echo "ERROR: out/index.html was not generated."
+            echo "This project must support Next.js static export before it can be packaged with Capacitor."
+            exit 1
+          fi
 
-      - name: Sync Android
-        working-directory: neva-android-src
-        run: npx cap sync android
+      - name: Configure Capacitor
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          cat > capacitor.config.json <<'EOF'
+          {
+            "appId": "com.undead.nevamusic",
+            "appName": "Neva Music",
+            "webDir": "out",
+            "bundledWebRuntime": false
+          }
+          EOF
+
+      - name: Add Android platform
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          npx cap add android
+
+      - name: Sync Android project
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          npx cap sync android
 
       - name: Build APK
-        working-directory: neva-android-src/android
-        run: chmod +x gradlew && ./gradlew assembleDebug
+        working-directory: ${{ env.PROJECT_DIR }}/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: neva-music-debug-apk
-          path: neva-android-src/android/app/build/outputs/apk/debug/app-debug.apk
+          name: Neva-Music-Android-APK
+          path: ${{ env.PROJECT_DIR }}/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
