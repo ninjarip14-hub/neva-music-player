@@ -1,0 +1,55 @@
+
+name: Build Neva Music APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [android-offline]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Extract project
+        run: unzip -q neva-music-android-offline.zip -d neva-android-src
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Install dependencies
+        working-directory: neva-android-src
+        run: npm install
+
+      - name: Build web app
+        working-directory: neva-android-src
+        run: npm run build
+
+      - name: Add Android
+        working-directory: neva-android-src
+        run: npx cap add android
+
+      - name: Sync Android
+        working-directory: neva-android-src
+        run: npx cap sync android
+
+      - name: Build APK
+        working-directory: neva-android-src/android
+        run: chmod +x gradlew && ./gradlew assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: neva-music-debug-apk
+          path: neva-android-src/android/app/build/outputs/apk/debug/app-debug.apk
